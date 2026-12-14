@@ -25,32 +25,81 @@ package com.company.attendance_worker
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app/updater")
             .setMethodCallHandler { call, result ->
-                if (call.method == "open") {
-                    val url = call.argument<String>("url")
-                    try {
-                        val i = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        startActivity(i)
-                        result.success(true)
-                    } catch (e: Exception) {
-                        result.success(false)
+                when (call.method) {
+                    "open" -> {
+                        val url = call.argument<String>("url")
+                        try {
+                            val i = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(i)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.success(false)
+                        }
                     }
-                } else {
-                    result.notImplemented()
+                    "install" -> {
+                        val path = call.argument<String>("path")
+                        try {
+                            if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+                                val i = Intent(
+                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:" + packageName)
+                                )
+                                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                startActivity(i)
+                                result.success("permission")
+                            } else {
+                                val file = File(path!!)
+                                val uri = FileProvider.getUriForFile(
+                                    this, packageName + ".fileprovider", file
+                                )
+                                val i = Intent(Intent.ACTION_VIEW)
+                                i.setDataAndType(uri, "application/vnd.android.package-archive")
+                                i.addFlags(
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                        Intent.FLAG_ACTIVITY_NEW_TASK
+                                )
+                                startActivity(i)
+                                result.success("ok")
+                            }
+                        } catch (e: Exception) {
+                            result.success("error")
+                        }
+                    }
+                    else -> result.notImplemented()
                 }
             }
     }
 }
 KOTLIN
+
+# صلاحية التثبيت + FileProvider لتثبيت التحديث من داخل التطبيق
+if ! grep -q REQUEST_INSTALL_PACKAGES "$MANIFEST"; then
+  sed -i 's#<application#<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n    <application#' "$MANIFEST"
+fi
+if ! grep -q FileProvider "$MANIFEST"; then
+  sed -i 's#</application>#    <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.fileprovider" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths"/></provider>\n    </application>#' "$MANIFEST"
+fi
+mkdir -p android/app/src/main/res/xml
+cat > android/app/src/main/res/xml/file_paths.xml <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="update" path="." />
+</paths>
+XML
 
 # الحد الأدنى للإصدار (Firebase)
 for f in android/app/build.gradle android/app/build.gradle.kts; do
