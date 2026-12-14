@@ -1493,7 +1493,7 @@ class _HomePageState extends State<HomePage> {
               DateTime.now();
           docs.sort((a, b) => tOf(b).compareTo(tOf(a)));
           absent = absentDays(
-            inTimes: docs.where((d) => d['type'] == 'in').map(tOf),
+            inTimes: docs.where((d) => d['type'] == 'in').map((d) => tOf(d)),
             now: DateTime.now(),
             since: (emp?['createdAt'] as Timestamp?)?.toDate().toLocal(),
           );
