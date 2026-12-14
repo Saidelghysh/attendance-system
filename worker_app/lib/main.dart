@@ -88,6 +88,8 @@ const Map<String, Map<String, String>> _tr = {
     'update_now': 'تحديث الآن',
     'about_title': 'حول التطبيق',
     'signature': 'تطوير: سعيد الغايش © 2026',
+    'absent_days': 'أيام الغياب هذا الشهر',
+    'absent_note': 'حتى أمس • الجمعة إجازة',
     'version': 'الإصدار',
   },
   'en': {
@@ -157,6 +159,8 @@ const Map<String, Map<String, String>> _tr = {
     'update_now': 'Update now',
     'about_title': 'About',
     'signature': 'Developed by Said Elghysh © 2026',
+    'absent_days': 'Absent days this month',
+    'absent_note': 'Up to yesterday • Friday is off',
     'version': 'Version',
   },
   'hi': {
@@ -224,6 +228,8 @@ const Map<String, Map<String, String>> _tr = {
     'update_now': 'अभी अपडेट करें',
     'about_title': 'ऐप के बारे में',
     'signature': 'Developed by Said Elghysh © 2026',
+    'absent_days': 'इस महीने अनुपस्थिति के दिन',
+    'absent_note': 'कल तक • शुक्रवार अवकाश',
     'version': 'संस्करण',
   },
 };
@@ -895,6 +901,34 @@ String dur(Duration d) {
   return h.toString() + t('hrs') + ' ' + m.toString() + t('mins');
 }
 
+/// عدد أيام الغياب في الشهر الحالي حتى أمس، بدون الجمعة (الإجازة الأسبوعية)
+/// اليوم الذي لم يسجّل فيه العامل حضور يُحسب غيابًا.
+int absentDays({
+  required Iterable<DateTime> inTimes,
+  required DateTime now,
+  DateTime? since,
+}) {
+  final monthStart = DateTime(now.year, now.month, 1);
+  var day = monthStart;
+  if (since != null) {
+    final s0 = DateTime(since.year, since.month, since.day);
+    if (s0.isAfter(monthStart)) day = s0;
+  }
+  final present = <String>{
+    for (final t in inTimes) '${t.year}-${t.month}-${t.day}',
+  };
+  final today = DateTime(now.year, now.month, now.day);
+  var n = 0;
+  while (day.isBefore(today)) {
+    if (day.weekday != DateTime.friday &&
+        !present.contains('${day.year}-${day.month}-${day.day}')) {
+      n++;
+    }
+    day = DateTime(day.year, day.month, day.day + 1);
+  }
+  return n;
+}
+
 /// ---------------- الشاشة الرئيسية ----------------
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -907,6 +941,7 @@ class _HomePageState extends State<HomePage> {
   final uid = FirebaseAuth.instance.currentUser!.uid;
   Map<String, dynamic>? emp;
   String deviceId = '';
+  int absent = 0;
   String? fatal;
   bool busy = false;
 
@@ -1137,7 +1172,8 @@ class _HomePageState extends State<HomePage> {
       bool verified = false;
       if (await auth.isDeviceSupported()) {
         verified = await auth.authenticate(
-          localizedReason: type == 'in' ? t('reason_in') : t('reason_out'),
+          localizedReason:
+              '${type == 'in' ? t('reason_in') : t('reason_out')}\n${t('absent_days')}: $absent',
         );
         if (!verified) return msg(t('bio_failed'));
       }
@@ -1199,7 +1235,9 @@ class _HomePageState extends State<HomePage> {
         'verified': verified,
         'source': 'app',
       });
-      msg(type == 'in' ? t('done_in') : t('done_out'));
+      msg(
+        '${type == 'in' ? t('done_in') : t('done_out')}  •  ${t('absent_days')}: $absent',
+      );
     } catch (e) {
       msg(t('generic_err'));
     } finally {
@@ -1333,6 +1371,49 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  Widget absenceCard() {
+    final bad = absent > 0;
+    final color = bad ? const Color(0xFFC62828) : const Color(0xFF2E7D32);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: bad ? const Color(0xFFFFEBEE) : const Color(0xFFE8F5E9),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.event_busy, color: color, size: 28),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  t('absent_days'),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  t('absent_note'),
+                  style: const TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+              ],
+            ),
+          ),
+          Text(
+            '$absent',
+            style: TextStyle(
+              fontSize: 30,
+              fontWeight: FontWeight.bold,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget stat(IconData icon, String label, String value) => Expanded(
     child: Container(
       padding: const EdgeInsets.symmetric(vertical: 14),
@@ -1411,6 +1492,11 @@ class _HomePageState extends State<HomePage> {
               (d['serverTime'] as Timestamp?)?.toDate().toLocal() ??
               DateTime.now();
           docs.sort((a, b) => tOf(b).compareTo(tOf(a)));
+          absent = absentDays(
+            inTimes: docs.where((d) => d['type'] == 'in').map(tOf),
+            now: DateTime.now(),
+            since: (emp?['createdAt'] as Timestamp?)?.toDate().toLocal(),
+          );
           if (docs.length > 60) docs.removeRange(60, docs.length);
 
           final isIn = docs.isNotEmpty && docs.first['type'] == 'in';
@@ -1514,6 +1600,7 @@ class _HomePageState extends State<HomePage> {
                   children: [
                     Center(child: actionButton(isIn)),
                     const SizedBox(height: 22),
+                    absenceCard(),
                     Row(
                       children: [
                         stat(Icons.login, t('first_in'), hm(firstIn)),
